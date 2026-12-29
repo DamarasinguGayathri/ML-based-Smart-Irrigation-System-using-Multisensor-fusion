@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Irrigation — On-Demand Sensor ML Dashboard</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z" />
+          </svg>
+        </div>
+        <div>
+          <h1>Smart Irrigation Dashboard</h1>
+          <p class="subtitle">On-demand Random Forest irrigation recommendation using sensor-collected telemetry</p>
+        </div>
+      </div>
+
+      <div class="topbar-status">
+        <div id="connection-pill" class="status-pill waiting">
+          <span class="pulse-dot"></span>
+          <span id="connection-label">Checking Sensors...</span>
+        </div>
+        <span id="last-sync" class="sync-time">Last sensor packet: --</span>
+      </div>
+    </header>
+
+    <!-- Field Context & On-Demand Trigger (No manual sensor value inputs) -->
+    <section class="control-bar card" aria-label="Field Configuration">
+      <div class="control-group">
+        <label for="crop-select">Crop Type</label>
+        <select id="crop-select" name="crop_type"></select>
+      </div>
+
+      <div class="control-group">
+        <label for="soil-select">Soil Type</label>
+        <select id="soil-select" name="soil_type"></select>
+      </div>
+
+      <div class="control-group">
+        <label for="mode-select">Sensor Data Source</label>
+        <select id="mode-select" name="sensor_mode">
+          <option value="hardware">Real-Time Hardware Sensors (NodeMCU / API)</option>
+          <option value="simulator">Demo Sensor Stream (Testing)</option>
+        </select>
+      </div>
+
+      <div class="control-actions">
+        <button id="recommend-btn" type="button" class="btn btn-primary">
+          Get Irrigation Recommendation
+        </button>
+        <button id="open-guide-btn" type="button" class="btn btn-outline">Sensor Setup</button>
+      </div>
+    </section>
+
+    <!-- Read-Only NodeMCU Pump Status (Automatic ML Control) -->
+    <section class="pump-bar card" aria-label="NodeMCU Pump Status">
+      <div class="pump-status-group">
+        <div id="pump-pill" class="pump-pill unknown">
+          <span class="pump-dot"></span>
+          <span id="pump-status-label">Pump: Awaiting NodeMCU</span>
+        </div>
+        <span id="pump-command-meta" class="pump-meta">Command #0 · Idle</span>
+      </div>
+
+      <span class="pump-auto-badge">Automatic ML Control · 10s run on Irrigation Required</span>
+    </section>
+
+    <!-- Main On-Demand Decision Hero -->
+    <section id="decision-card" class="decision-card card state-neutral" aria-live="polite">
+      <div class="decision-main">
+        <div class="decision-eyebrow">
+          <span class="badge">On-Demand ML Recommendation</span>
+          <span id="decision-context" class="context-tag">Crop: -- · Soil: --</span>
+        </div>
+
+        <div id="sensor-error-banner" class="error-alert hidden" role="alert">
+          <strong id="sensor-error-title">Sensor Error:</strong>
+          <span id="sensor-error-text"></span>
+        </div>
+
+        <h2 id="decision-title">Ready for Recommendation Check</h2>
+        <p id="decision-summary" class="decision-summary">
+          Click <strong>Get Irrigation Recommendation</strong> whenever you need a decision. The model will collect the latest sensor readings and keep the result steady until you check again.
+        </p>
+        <div id="decision-signals" class="signal-chips"></div>
+      </div>
+
+      <div class="decision-gauge">
+        <svg class="radial-gauge" viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="gauge-track" cx="60" cy="60" r="50" />
+          <circle id="gauge-arc" class="gauge-progress" cx="60" cy="60" r="50" />
+        </svg>
+        <div class="gauge-center">
+          <span id="probability-value" class="gauge-number">--%</span>
+          <span class="gauge-caption">Irrigation Prob.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4 Read-Only Sensor Telemetry Cards -->
+    <section class="sensor-grid" aria-label="Live Sensor Readings">
+      <!-- Temperature -->
+      <article class="sensor-card card" data-sensor="temperature">
+        <div class="sensor-header">
+          <div class="sensor-title-wrap">
+            <span class="sensor-icon temp" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z" />
+              </svg>
+            </span>
+            <div>
+              <h3>Temperature</h3>
+              <span class="sensor-hw">DHT11 / Ambient Sensor</span>
+            </div>
+          </div>
+          <span class="sensor-badge" id="badge-temperature">SENSOR</span>
+        </div>
+        <div class="sensor-reading">
+          <span id="val-temperature" class="reading-value">--</span>
+          <span class="reading-unit">°C</span>
+        </div>
+        <div class="meter-track">
+          <div id="bar-temperature" class="meter-fill temp"></div>
+        </div>
+        <div class="sensor-footer">
+          <span>Range: 9–42 °C</span>
+          <span id="time-temperature">--</span>
+        </div>
+      </article>
+
+      <!-- Humidity -->
+      <article class="sensor-card card" data-sensor="humidity">
+        <div class="sensor-header">
+          <div class="sensor-title-wrap">
+            <span class="sensor-icon hum" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z" />
+              </svg>
+            </span>
+            <div>
+              <h3>Humidity</h3>
+              <span class="sensor-hw">DHT11 / Hygrometer</span>
+            </div>
+          </div>
+          <span class="sensor-badge" id="badge-humidity">SENSOR</span>
+        </div>
+        <div class="sensor-reading">
+          <span id="val-humidity" class="reading-value">--</span>
+          <span class="reading-unit">%</span>
+        </div>
+        <div class="meter-track">
+          <div id="bar-humidity" class="meter-fill hum"></div>
+        </div>
+        <div class="sensor-footer">
+          <span>Range: 14–100 %</span>
+          <span id="time-humidity">--</span>
+        </div>
+      </article>
+
+      <!-- Soil Moisture -->
+      <article class="sensor-card card" data-sensor="moisture">
+        <div class="sensor-header">
+          <div class="sensor-title-wrap">
+            <span class="sensor-icon moist" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M4 17h16M6 21h12M12 3v10m-4-4l4 4 4-4" />
+              </svg>
+            </span>
+            <div>
+              <h3>Soil Moisture</h3>
+              <span id="hw-sub-moisture" class="sensor-hw">Analog Soil Sensor (A0)</span>
+            </div>
+          </div>
+          <span class="sensor-badge" id="badge-moisture">SENSOR</span>
+        </div>
+        <div class="sensor-reading">
+          <span id="val-moisture" class="reading-value">--</span>
+          <span class="reading-unit">%</span>
+        </div>
+        <div class="meter-track">
+          <div id="bar-moisture" class="meter-fill moist"></div>
+        </div>
+        <div class="sensor-footer">
+          <span>Range: 0–100 %</span>
+          <span id="time-moisture">--</span>
+        </div>
+      </article>
+
+      <!-- Rainfall -->
+      <article class="sensor-card card" data-sensor="rainfall">
+        <div class="sensor-header">
+          <div class="sensor-title-wrap">
+            <span class="sensor-icon rain" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M20 17.58A5 5 0 0 0 18 8h-1.26A8 8 0 1 0 4 16.25" />
+                <line x1="8" y1="16" x2="8" y2="21" />
+                <line x1="12" y1="18" x2="12" y2="23" />
+                <line x1="16" y1="16" x2="16" y2="21" />
+              </svg>
+            </span>
+            <div>
+              <h3>Rainfall</h3>
+              <span id="hw-sub-rainfall" class="sensor-hw">Digital Rain Sensor (D5)</span>
+            </div>
+          </div>
+          <span class="sensor-badge" id="badge-rainfall">SENSOR</span>
+        </div>
+        <div class="sensor-reading">
+          <span id="val-rainfall" class="reading-value">--</span>
+          <span class="reading-unit">mm</span>
+        </div>
+        <div class="meter-track">
+          <div id="bar-rainfall" class="meter-fill rain"></div>
+        </div>
+        <div class="sensor-footer">
+          <span>Range: 0–300 mm</span>
+          <span id="time-rainfall">--</span>
+        </div>
+      </article>
+    </section>
+
+    <!-- Analytics Row: Live Sensor Chart + Feature Importance -->
+    <section class="analytics-grid">
+      <div class="card chart-card">
+        <div class="card-header">
+          <div>
+            <h3>Recent Sensor Telemetry Trend</h3>
+            <p class="card-sub">Normalized sensor readings collected from hardware or demo stream</p>
+          </div>
+          <div class="chart-legend">
+            <span class="legend-item"><i class="dot moist"></i>Moisture</span>
+            <span class="legend-item"><i class="dot temp"></i>Temp</span>
+            <span class="legend-item"><i class="dot hum"></i>Humidity</span>
+            <span class="legend-item"><i class="dot rain"></i>Rainfall</span>
+          </div>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="telemetry-chart" width="760" height="250"></canvas>
+        </div>
+      </div>
+
+      <div class="card importance-card">
+        <div class="card-header">
+          <div>
+            <h3>Model Feature Drivers</h3>
+            <p id="model-name-label" class="card-sub">Random Forest feature weights</p>
+          </div>
+        </div>
+        <div id="importance-list" class="importance-list"></div>
+      </div>
+    </section>
+
+    <!-- On-Demand Recommendation Log Table -->
+    <section class="card table-card">
+      <div class="card-header">
+        <div>
+          <h3>On-Demand Recommendation History</h3>
+          <p class="card-sub">Each row records an explicit recommendation check using sensor-collected values</p>
+        </div>
+        <span id="source-chip" class="source-chip">Source: --</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Checked At</th>
+              <th>Crop / Soil</th>
+              <th>Temp (°C)</th>
+              <th>Humidity (%)</th>
+              <th>Moisture</th>
+              <th>Rainfall (mm)</th>
+              <th>Prob.</th>
+              <th>Decision</th>
+            </tr>
+          </thead>
+          <tbody id="history-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- Hardware Integration Modal -->
+  <div id="guide-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="guide-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="guide-title">Connect Physical Sensors</h3>
+        <button id="close-guide-btn" type="button" class="icon-close" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p>
+          This dashboard never accepts manual input for temperature, humidity, moisture, or rainfall.
+          Connect hardware sensors using either method below, then click <strong>Get Irrigation Recommendation</strong>:
+        </p>
+
+        <h4>1. NodeMCU ESP8266 Sensor Upload (<code>smart_irrigation.ino</code>)</h4>
+        <pre><code id="api-endpoint-snippet">POST http://127.0.0.1:5000/api/sensors
+Content-Type: application/json
+
+{
+  "temperature": 28.4,
+  "humidity": 61.0,
+  "soil_moisture": 42,
+  "soil_moisture_raw": 593,
+  "rain": false,
+  "pump_status": false
+}</code></pre>
+        <p class="muted-note">
+          Also supports numeric <code>moisture</code> and <code>rainfall</code> fields, or partial updates.
+        </p>
+
+        <h4>2. NodeMCU Pump Command Polling</h4>
+        <pre><code id="api-command-snippet">GET http://127.0.0.1:5000/api/command
+
+Response:
+{
+  "pump": 1,
+  "command_id": 3
+}</code></pre>
+        <p class="muted-note">
+          When ML predicts <code>Irrigation Required (1)</code>, NodeMCU displays it on the 16x2 I2C LCD, turns the pump ON for 10 seconds, then turns it OFF automatically. When <code>No Irrigation Required (0)</code>, the LCD shows it and keeps the pump OFF.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+</body>
+</html>
